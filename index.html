@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Studio Mobile R6</title>
+  <style>
+    * { box-sizing: border-box; touch-action: none; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #87CEEB; font-family: system-ui, sans-serif; }
+    #hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
+    button { border: 0; border-radius: 10px; padding: 10px 14px; font-weight: 700; background: #1e293b; color: #fff; }
+    button.play { background: #16a34a; }
+    #skinPanel { display: none; position: fixed; right: 12px; top: 64px; width: 250px; background: rgba(15,23,42,.95); color: #fff; padding: 12px; border-radius: 14px; pointer-events: auto; }
+    #skinPanel.open { display: block; }
+    #skinPanel label { display: block; font-size: 12px; margin-top: 8px; }
+    #stick { position: fixed; left: 20px; bottom: 20px; width: 110px; height: 110px; border-radius: 50%; background: rgba(15,23,42,.35); border: 2px solid rgba(255,255,255,.5); pointer-events: auto; display: none; }
+    #jump { position: fixed; right: 24px; bottom: 32px; width: 76px; height: 76px; border-radius: 50%; background: #2563eb; color: #fff; font-weight: 800; pointer-events: auto; display: none; }
+    .playing #stick, .playing #jump { display: block; }
+    #err { position: fixed; left: 12px; bottom: 12px; background: #991b1b; color: #fff; padding: 8px 12px; border-radius: 8px; display: none; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="row">
+      <button id="btnAdd">+ Bloco</button>
+      <button id="btnSkin">Skin</button>
+      <button id="btnPlay" class="play">JOGAR</button>
+    </div>
+  </div>
+
+  <div id="skinPanel">
+    <strong>Conta & Skin R6</strong>
+    <label>Usuário (@nick)</label>
+    <input id="nick" value="Jogador" style="width:100%;padding:6px;border-radius:6px;border:0;" />
+    <label>Cor da cabeça</label>
+    <input id="cHead" type="color" value="#f5cba7" />
+    <label>Cor do tronco</label>
+    <input id="cTorso" type="color" value="#2563eb" />
+    <label>Cor das pernas</label>
+    <input id="cLegs" type="color" value="#1e293b" />
+    <div class="row" style="margin-top:10px;">
+      <button id="btnApplySkin" class="play" style="width:100%;">Aplicar Skin</button>
+    </div>
+  </div>
+
+  <div id="stick"></div>
+  <button id="jump">PULO</button>
+  <div id="err"></div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script>
+    const errBox = document.getElementById("err");
+    window.onerror = (m) => { errBox.style.display = "block"; errBox.textContent = "Erro: " + m; };
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 500);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.prepend(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+    sun.position.set(15, 30, 20);
+    scene.add(sun);
+
+    const blocks = [];
+    function addBlock(x, y, z, sx, sy, sz, color) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(sx, sy, sz),
+        new THREE.MeshStandardMaterial({ color })
+      );
+      mesh.position.set(x, y, z);
+      scene.add(mesh);
+      blocks.push(mesh);
+      return mesh;
+    }
+
+    // Baseplate + Mini Obby
+    addBlock(0, -1, 0, 40, 2, 40, 0x3b7a57);
+    addBlock(0, 1, -10, 6, 1, 6, 0x64748b);
+    addBlock(0, 2.5, -18, 6, 1, 6, 0x0ea5e9);
+    addBlock(0, 4, -26, 8, 1, 8, 0xf59e0b);
+
+    // Personagem R6 simples
+    const player = new THREE.Group();
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xf5cba7 });
+    const torsoMat = new THREE.MeshStandardMaterial({ color: 0x2563eb });
+    const limbMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 1.1), headMat);
+    head.position.y = 3.55;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2, 0.9), torsoMat);
+    torso.position.y = 2;
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2, 0.85), limbMat);
+    armL.position.set(-1.35, 2, 0);
+    const armR = armL.clone(); armR.position.x = 1.35;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2, 0.85), limbMat);
+    legL.position.set(-0.48, 0, 0);
+    const legR = legL.clone(); legR.position.x = 0.48;
+    player.add(head, torso, armL, armR, legL, legR);
+    player.position.set(0, 2, 6);
+    scene.add(player);
+
+    let playing = false, vy = 0, grounded = false;
+    const move = { x: 0, z: 0 };
+
+    document.getElementById("btnAdd").onclick = () => {
+      addBlock((Math.random() - 0.5) * 14, 1, (Math.random() - 0.5) * 14, 3, 2, 3, Math.random() * 0xffffff);
+    };
+    document.getElementById("btnSkin").onclick = () => {
+      document.getElementById("skinPanel").classList.toggle("open");
+    };
+    document.getElementById("btnApplySkin").onclick = () => {
+      headMat.color.set(document.getElementById("cHead").value);
+      torsoMat.color.set(document.getElementById("cTorso").value);
+      limbMat.color.set(document.getElementById("cLegs").value);
+      document.getElementById("skinPanel").classList.remove("open");
+    };
+    document.getElementById("btnPlay").onclick = (e) => {
+      playing = !playing;
+      document.body.classList.toggle("playing", playing);
+      e.target.textContent = playing ? "EDITAR" : "JOGAR";
+    };
+
+    const stick = document.getElementById("stick");
+    stick.addEventListener("touchmove", (e) => {
+      const t = e.touches[0], r = stick.getBoundingClientRect();
+      move.x = Math.max(-1, Math.min(1, (t.clientX - (r.left + r.width / 2)) / 40));
+      move.z = Math.max(-1, Math.min(1, (t.clientY - (r.top + r.height / 2)) / 40));
+    });
+    stick.addEventListener("touchend", () => { move.x = 0; move.z = 0; });
+    document.getElementById("jump").onclick = () => { if (grounded) { vy = 0.28; grounded = false; } };
+
+    function loop() {
+      requestAnimationFrame(loop);
+      if (playing) {
+        player.position.x += move.x * 0.22;
+        player.position.z += move.z * 0.22;
+        vy -= 0.014;
+        player.position.y += vy;
+        grounded = false;
+        for (const b of blocks) {
+          const top = b.position.y + b.geometry.parameters.height / 2;
+          if (Math.abs(player.position.x - b.position.x) < b.geometry.parameters.width / 2 + 0.6 &&
+              Math.abs(player.position.z - b.position.z) < b.geometry.parameters.depth / 2 + 0.6 &&
+              player.position.y <= top + 1 && player.position.y >= top - 1.2 && vy <= 0) {
+            player.position.y = top + 1;
+            vy = 0;
+            grounded = true;
+          }
+        }
+        camera.position.lerp(new THREE.Vector3(player.position.x, player.position.y + 7, player.position.z + 12), 0.12);
+        camera.lookAt(player.position.x, player.position.y + 2, player.position.z);
+      } else {
+        camera.position.set(0, 14, 24);
+        camera.lookAt(0, 1, -6);
+      }
+      renderer.render(scene, camera);
+    }
+    loop();
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
